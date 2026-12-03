@@ -156,7 +156,9 @@ Either can be forced in the settings.
 Whisper transcribes in one language at a time: forced to Spanish, English
 speech gets dropped or translated (and vice versa). Dictado splits each
 recording at the pauses (Silero VAD), detects the language of every phrase
-and transcribes each run of same-language phrases with its own language. So
+and transcribes each run of same-language phrases with its own language. The
+language only switches when the detector is sure, so an unclear Spanish phrase
+is never turned into English. So
 «Hola, hay salas en cuatro idiomas. Hi professor, I'm Jose…» comes out right
 in both languages.
 
@@ -180,7 +182,15 @@ the others, who are already in the «Others» channel. Two layers handle this:
    and in `config.toml`: `mic_source = "echo-cancel-source"`. It subtracts the
    speaker sound from the microphone signal before transcribing.
 
-### Speed (AMD Ryzen 5 7520U, CPU only, int8, 4 threads)
+### Speed (AMD Ryzen 5 7520U, CPU only, int8)
+
+Dictation is transcribed **while you speak**: every stretch of speech that ends
+in a pause is turned into text in the background, so when you stop only the
+last few seconds are left. 90 s of mixed Spanish and English is ready 5.6 s
+after you stop (30.6 s when it all waited for the end); a dictation of a few
+seconds takes about 4–5 s with `small`.
+
+Transcription speed with 4 threads:
 
 Measured with `dictado bench` on 60 s of speech, **with another program using
 3 cores at the same time** (an idle machine is somewhat faster):

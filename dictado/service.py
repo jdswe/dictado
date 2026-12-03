@@ -11,7 +11,7 @@ from gi.repository import Gio, GLib
 
 from dictado import BUS_NAME, INTERFACE, OBJECT_PATH
 from dictado import config as config_mod
-from dictado.dictation import Recorder, save_dictation
+from dictado.dictation import Recorder, StreamingDictation, save_dictation
 from dictado.engine import Engine
 from dictado.files import output_path, transcribe_file
 from dictado.notify import Notifier
@@ -31,6 +31,7 @@ class Service:
         self.dictation = "idle"
         self.transcription = "idle"
         self.recorder: Recorder | None = None
+        self.stream: StreamingDictation | None = None
         self.live: LiveTranscription | None = None
         self.model_ready = False
         self._last_level = 0.0
@@ -99,6 +100,8 @@ class Service:
             return None
         self.recorder = Recorder(self.cfg.mic_source, on_level=self._on_level)
         self.recorder.start()
+        self.stream = StreamingDictation(self.engine, self.recorder, self.cfg.dictation_model)
+        self.stream.start()
         self.dictation = "recording"
         self._state_changed()
         return None
@@ -111,19 +114,23 @@ class Service:
             return None
         audio = self.recorder.stop()
         self.recorder = None
+        stream, self.stream = self.stream, None
         self.dictation = "processing"
         self._state_changed()
-        threading.Thread(target=self._finish_dictation, args=(audio,), name="dictation",
+        threading.Thread(target=self._finish_dictation, args=(audio, stream), name="dictation",
                          daemon=True).start()
         return None
 
-    def _finish_dictation(self, audio) -> None:
+    def _finish_dictation(self, audio, stream=None) -> None:
         text, language = "", ""
         t0 = time.monotonic()
         try:
-            result = self.engine.transcribe(audio, self.cfg.dictation_model, beam_size=5)
+            if stream:
+                result = stream.finish(audio)
+            else:
+                result = self.engine.transcribe(audio, self.cfg.dictation_model, beam_size=5)
             text, language = result.text, result.language
-            log.info("Dictation (%.1fs of audio in %.1fs, %s): %s", audio.size / 16000,
+            log.info("Dictation (%.1fs of audio, ready %.1fs after stopping, %s): %s", audio.size / 16000,
                      time.monotonic() - t0, language, text)
             if text and self.cfg.save_dictations:
                 save_dictation(self.cfg.dictation_path, text)
@@ -143,6 +150,9 @@ class Service:
         if self.recorder:
             self.recorder.stop()
             self.recorder = None
+        if self.stream:
+            self.stream.cancel()
+            self.stream = None
         if self.dictation == "recording":
             self.dictation = "idle"
             self._state_changed()
@@ -231,6 +241,8 @@ class Service:
         return None
 
     def shutdown(self):
+        if self.stream:
+            self.stream.cancel()
         if self.recorder:
             self.recorder.stop()
         if self.live:

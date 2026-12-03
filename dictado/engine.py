@@ -45,6 +45,7 @@ class Segment:
 class Result:
     segments: list[Segment]
     language: str
+    last_language: str = ""  # language of the last phrase, to continue from
 
     @property
     def text(self) -> str:
@@ -65,7 +66,28 @@ def is_hallucination(text: str, no_speech_prob: float = 0.0, avg_logprob: float 
     return no_speech_prob > 0.8 and avg_logprob < -1.0
 
 
-def speech_pieces(audio: np.ndarray, min_gap: float = 0.35, min_piece: float = 1.2) -> list[tuple[int, int]]:
+# The detector must be this sure (and this many times surer than the other
+# language) to switch language; otherwise the phrase keeps the language of the
+# one before. `tiny` often gives near-zero to every allowed language on short
+# or unclear phrases, and switching then made Whisper translate Spanish into
+# English ("So these are the documents.").
+SWITCH_MIN = 0.5
+SWITCH_RATIO = 4.0
+
+
+def choose_language(probs: list[tuple[str, float]], allowed: list[str], previous: str | None) -> str | None:
+    """Language of a phrase among `allowed`, sticking to `previous` unless sure."""
+    ranked = sorted(((lang, p) for lang, p in probs if lang in allowed), key=lambda x: -x[1])
+    if not ranked:
+        return previous
+    best, p = ranked[0]
+    second = ranked[1][1] if len(ranked) > 1 else 0.0
+    if previous is None or best == previous:
+        return best
+    return best if p >= SWITCH_MIN and p >= SWITCH_RATIO * second else previous
+
+
+def speech_pieces(audio: np.ndarray, min_gap: float = 0.35, min_piece: float = 2.5) -> list[tuple[int, int]]:
     """Split audio into phrases (sample ranges) at pauses, using Silero VAD."""
     from faster_whisper.vad import VadOptions, get_speech_timestamps
 
@@ -114,7 +136,7 @@ class Engine:
     def loaded(self, name: str) -> bool:
         return name in self._models
 
-    def detect(self, audio: np.ndarray, fallback_model: str) -> str | None:
+    def detect(self, audio: np.ndarray, fallback_model: str, previous: str | None = None) -> str | None:
         """Language of a phrase, restricted to `languages` (so accented Spanish
         is not taken for Portuguese or Galician).
 
@@ -132,11 +154,10 @@ class Engine:
         except Exception:  # older faster-whisper
             log.debug("detect_language unavailable", exc_info=True)
             return None
-        allowed = [(lang, p) for lang, p in probs if lang in self.languages]
-        return max(allowed, key=lambda x: x[1])[0] if allowed else None
+        return choose_language(probs, self.languages, previous)
 
     def transcribe(self, audio: np.ndarray, model_name: str, *, beam_size: int = 5,
-                   prompt: str | None = None, progress=None) -> Result:
+                   prompt: str | None = None, progress=None, previous: str | None = None) -> Result:
         """Transcribe, detecting the language phrase by phrase.
 
         A recording that switches between Spanish and English is split at the
@@ -145,18 +166,19 @@ class Engine:
         on mixed audio makes Whisper drop or translate the other one.
         """
         if audio.size < RATE * 0.3:
-            return Result([], self.languages[0] if self.languages else "")
+            return Result([], self.languages[0] if self.languages else "", previous or "")
         runs: list[tuple[int, int, str | None]] = []
         if len(self.languages) > 1:
             pieces = speech_pieces(audio)
+            lang = previous
             for start, end in pieces:
-                lang = self.detect(audio[start:end], model_name)
+                lang = self.detect(audio[start:end], model_name, lang)
                 if runs and runs[-1][2] == lang:
                     runs[-1] = (runs[-1][0], end, lang)
                 else:
                     runs.append((start, end, lang))
         if len(runs) <= 1:
-            lang = runs[0][2] if runs else self.detect(audio, model_name)
+            lang = runs[0][2] if runs else self.detect(audio, model_name, previous)
             runs = [(0, audio.size, lang)]
         else:
             log.info("Mixed languages: %s", " → ".join(r[2] or "?" for r in runs))
@@ -175,7 +197,7 @@ class Engine:
             segments += [Segment(s.start + offset, s.end + offset, s.text, s.language) for s in part]
         languages = [s.language for s in segments if s.language]
         main = max(set(languages), key=languages.count) if languages else (runs[0][2] or "")
-        return Result(segments, main)
+        return Result(segments, main, runs[-1][2] or main)
 
     def _run(self, audio, model_name, language, beam_size, prompt, progress) -> list[Segment]:
         model = self.model(model_name)

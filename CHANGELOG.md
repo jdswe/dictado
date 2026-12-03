@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 — 2026-12-02
+
+- **Dictation is transcribed while you speak.** Each finished stretch of speech (cut at a pause, so no word is split) is turned into text in the background while you keep talking, so when you stop only the last few seconds are left. Measured on a Ryzen 5 7520U: 90 s of mixed Spanish and English is ready **5.6 s** after you stop, instead of 30.6 s; long dictations that took almost as long as you spoke are now ready in a few seconds.
+- **No more Spanish turned into English.** The language only switches when the detector is sure. Before, a short or unclear Spanish phrase could be taken for English and come out translated ("So these are the documents."). Very short phrases are joined to their neighbours before detecting, which is also faster.
+- Whisper uses every logical core (up to 8) by default: 10–15 % faster on a 4-core/8-thread laptop. `cpu_threads` still overrides it.
+
 ## 0.2.2 — 2026-11-18
 
 - **Dictado has its own app.** Settings… in the top bar menu (and *Dictado* in the app grid) opens Dictado Settings with Dictado's own icon and name in the dock, instead of GNOME's Extensions app. Besides shortcuts and typing, it sets the dictation model, the languages and whether dictations are kept, and has shortcuts to the saved text folders.
