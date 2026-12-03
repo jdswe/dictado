@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **Dictado has moved to [MacifyOS/dictado](https://github.com/MacifyOS/dictado).** This repository is archived and read-only. New versions, issues and the website (<https://macifyos.github.io/dictado/>) are there.
+
 # Dictado
 
 **Website:** https://jdswe.github.io/dictado/
